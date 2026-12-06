@@ -450,6 +450,29 @@ func TestTreeTrailingSlashRedirect(t *testing.T) {
 	}
 }
 
+func TestTreeTrailingSlashRedirectUnregisteredSibling(t *testing.T) {
+	tree := &node{}
+
+	recv := catchPanic(func() {
+		tree.addRoute("/users/:user_id/somedata/", fakeHandler("/users/:user_id/somedata/"))
+	})
+	if recv != nil {
+		t.Fatalf("panic inserting test route: %v", recv)
+	}
+
+	// "/users/profile" isn't registered, only a deeper route sharing the
+	// same :user_id prefix is. Both the slash and no-slash variants should
+	// 404, not redirect into each other.
+	for _, route := range []string{"/users/profile/", "/users/profile"} {
+		handler, _, tsr := tree.getValue(route, nil)
+		if handler != nil {
+			t.Fatalf("non-nil handler for unregistered route '%s'", route)
+		} else if tsr {
+			t.Errorf("unexpected TSR recommendation for unregistered route '%s'", route)
+		}
+	}
+}
+
 func TestTreeRootTrailingSlashRedirect(t *testing.T) {
 	tree := &node{}
 
@@ -589,6 +612,7 @@ func TestTreeFindCaseInsensitivePath(t *testing.T) {
 		{"/DOC/", "/doc", true, true},
 		{"/NO", "", false, true},
 		{"/DOC/GO", "", false, true},
+		{"/0/GO/", "/0/GO", true, true},
 		{"/π", "/Π", true, false},
 		{"/π/", "/Π", true, true},
 		{"/u/ÄPFÊL/", "/u/äpfêl/", true, false},

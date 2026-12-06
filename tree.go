@@ -338,7 +338,17 @@ walk: // Outer loop for walking the tree
 					idxc := path[0]
 					for i, c := range []byte(n.indices) {
 						if c == idxc {
-							n = n.children[i]
+							child := n.children[i]
+
+							// A lone trailing slash can never match a
+							// longer child - don't descend into an
+							// unrelated, longer route (#311).
+							if path == "/" && len(child.path) > 1 {
+								tsr = n.handle != nil
+								return
+							}
+
+							n = child
 							continue walk
 						}
 					}
@@ -377,8 +387,17 @@ walk: // Outer loop for walking the tree
 					// We need to go deeper!
 					if end < len(path) {
 						if len(n.children) > 0 {
-							path = path[end:]
-							n = n.children[0]
+							remaining := path[end:]
+							child := n.children[0]
+
+							// Same as the static case above.
+							if remaining == "/" && len(child.path) > 1 {
+								tsr = n.handle != nil
+								return
+							}
+
+							path = remaining
+							n = child
 							continue walk
 						}
 
@@ -454,10 +473,11 @@ walk: // Outer loop for walking the tree
 		}
 
 		// Nothing found. We can recommend to redirect to the same URL with an
-		// extra trailing slash if a leaf exists for that path
-		tsr = (path == "/") ||
-			(len(prefix) == len(path)+1 && prefix[len(path)] == '/' &&
-				path == prefix[:len(prefix)-1] && n.handle != nil)
+		// extra trailing slash if a leaf exists for that path. path == "/"
+		// on its own isn't enough (#311): n may belong to an unrelated,
+		// longer route reached by unwinding a wildcard match.
+		tsr = len(prefix) == len(path)+1 && prefix[len(path)] == '/' &&
+			path == prefix[:len(prefix)-1] && n.handle != nil
 		return
 	}
 }
@@ -613,10 +633,21 @@ walk: // Outer loop for walking the tree
 				// We need to go deeper!
 				if end < len(path) {
 					if len(n.children) > 0 {
+						remaining := path[end:]
+						child := n.children[0]
+
+						// Same reasoning as getValue (#311).
+						if fixTrailingSlash && remaining == "/" && len(child.path) > 1 {
+							if n.handle != nil {
+								return ciPath
+							}
+							return nil
+						}
+
 						// Continue with child node
-						n = n.children[0]
+						n = child
 						npLen = len(n.path)
-						path = path[end:]
+						path = remaining
 						continue
 					}
 
@@ -670,12 +701,9 @@ walk: // Outer loop for walking the tree
 		}
 	}
 
-	// Nothing found.
-	// Try to fix the path by adding / removing a trailing slash
+	// Nothing found. Try to fix the path by adding / removing a trailing
+	// slash. Same as getValue, path == "/" alone isn't enough here (#311).
 	if fixTrailingSlash {
-		if path == "/" {
-			return ciPath
-		}
 		if len(path)+1 == npLen && n.path[len(path)] == '/' &&
 			strings.EqualFold(path[1:], n.path[1:len(path)]) && n.handle != nil {
 			return append(ciPath, n.path...)
